@@ -1,0 +1,95 @@
+name: Build and publish ScreenAwake v1.0.0
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v1.0.0.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: screenawake-release-v1-0-0
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build universal macOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          app="$PWD/build/屏幕常亮.app"
+          mkdir -p "$app/Contents/MacOS" "$PWD/build/objects" "$PWD/dist"
+          plutil -lint Info.plist
+          for arch in arm64 x86_64; do
+            xcrun swiftc -O -sdk "$sdk" -target "${arch}-apple-macos13.0" \
+              -framework AppKit -framework CoreGraphics -framework IOKit \
+              main.swift -o "$PWD/build/objects/ScreenAwake-$arch"
+          done
+          xcrun lipo -create "$PWD/build/objects/ScreenAwake-arm64" \
+            "$PWD/build/objects/ScreenAwake-x86_64" \
+            -output "$app/Contents/MacOS/ScreenAwake"
+          xcrun lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/ScreenAwake"
+          ditto Info.plist "$app/Contents/Info.plist"
+          chmod +x "$app/Contents/MacOS/ScreenAwake"
+          codesign --force --sign - "$app"
+          codesign --verify --strict --deep "$app"
+          file "$app/Contents/MacOS/ScreenAwake"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$PWD/dist/ScreenAwake-v1.0.0-macOS-universal.zip"
+          unzip -t "$PWD/dist/ScreenAwake-v1.0.0-macOS-universal.zip"
+          (
+            cd dist
+            shasum -a 256 ScreenAwake-v1.0.0-macOS-universal.zip > SHA256SUMS.txt
+          )
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v1.0.0 --repo "$GITHUB_REPOSITORY"; then
+            echo "Release v1.0.0 already exists; leaving it unchanged."
+            exit 0
+          fi
+          cat > /tmp/screenawake-release-notes.md <<'NOTES'
+          ## ScreenAwake v1.0.0｜首个正式版本
+
+          一款轻量级 macOS 菜单栏屏幕常亮工具，使用 Swift、AppKit 和 IOKit 开发，无第三方依赖。
+
+          ### 主要功能
+          - 解锁且处于当前前台会话时保持屏幕和系统唤醒。
+          - 锁屏、切换用户、休眠或手动暂停时释放电源断言，解锁后自动恢复。
+          - 菜单栏提供暂停、恢复、登录时自动启动和退出功能。
+          - 支持命令行自检、状态查询与控制。
+
+          ### 下载与使用
+          1. 下载 `ScreenAwake-v1.0.0-macOS-universal.zip` 并解压。
+          2. 将解压后的「屏幕常亮.app」移至应用程序文件夹，双击启动。
+          3. 在菜单栏查看太阳图标，按需暂停、恢复或开启登录启动。
+
+          通用二进制包含 Apple Silicon (arm64) 与 Intel (x86_64)，编译部署目标为 macOS 13.0。不同 macOS 版本及真实锁屏、休眠和登录启动行为仍需在实际设备上验证。
+
+          **签名说明：** 此版本使用 ad-hoc 临时签名，未进行 Apple Developer ID 签名或公证。macOS 的安全检查可能阻止直接打开；若遇到此情况，建议根据仓库 README 从源码自行构建，不要降低系统安全设置。
+
+          本工具不修改系统电源设置或安全策略，也不保证在强制锁屏、合盖等情况下持续常亮。
+          NOTES
+          gh release create v1.0.0 \
+            dist/ScreenAwake-v1.0.0-macOS-universal.zip dist/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "ScreenAwake v1.0.0" \
+            --notes-file /tmp/screenawake-release-notes.md --latest
+          gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" \
+            --json url,tagName,isDraft,assets
