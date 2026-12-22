@@ -41,7 +41,7 @@ jobs:
           xcrun lipo -create "$PWD/build/objects/ScreenAwake-arm64" \
             "$PWD/build/objects/ScreenAwake-x86_64" \
             -output "$app/Contents/MacOS/ScreenAwake"
-          xcrun lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/ScreenAwake"
+          xcrun lipo "$app/Contents/MacOS/ScreenAwake" -verify_arch arm64 x86_64
           ditto Info.plist "$app/Contents/Info.plist"
           chmod +x "$app/Contents/MacOS/ScreenAwake"
           codesign --force --sign - "$app"
